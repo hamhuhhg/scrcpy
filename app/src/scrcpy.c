@@ -14,6 +14,8 @@
 # include <windows.h>
 #endif
 
+#include "adb/adb.h"
+#include "adb/adb_device.h"
 #include "audio_player.h"
 #include "controller.h"
 #include "decoder.h"
@@ -393,6 +395,80 @@ scrcpy(struct scrcpy_options *options) {
     }
 
     atexit(SDL_Quit);
+
+    // If no specific device is requested, and there are multiple devices,
+    // show a dialog to select one.
+    if (!options->serial && !options->tcpip_dst) {
+        if (!sc_adb_init()) {
+            return SCRCPY_EXIT_FAILURE;
+        }
+
+        struct sc_vec_adb_devices vec = SC_VECTOR_INITIALIZER;
+        if (sc_adb_list_devices(NULL, 0, &vec)) {
+            if (vec.size > 1) {
+                // Initialize video for message box
+                if (SDL_Init(SDL_INIT_VIDEO) == 0) {
+                    SDL_MessageBoxButtonData *buttons =
+                        malloc((vec.size + 1) * sizeof(SDL_MessageBoxButtonData));
+                    char **button_texts = malloc(vec.size * sizeof(char *));
+
+                    if (buttons && button_texts) {
+                        for (size_t i = 0; i < vec.size; ++i) {
+                            struct sc_adb_device *device = &vec.data[i];
+                            char *text;
+                            int len = asprintf(&text, "%s (%s)", device->model ? device->model : "Unknown", device->serial);
+                            if (len != -1) {
+                                button_texts[i] = text;
+                                buttons[i].flags = 0;
+                                buttons[i].buttonid = i;
+                                buttons[i].text = text;
+                            } else {
+                                button_texts[i] = NULL;
+                                buttons[i].flags = 0;
+                                buttons[i].buttonid = i;
+                                buttons[i].text = device->serial;
+                            }
+                        }
+
+                        buttons[vec.size].flags = SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT;
+                        buttons[vec.size].buttonid = -1;
+                        buttons[vec.size].text = "Cancel";
+
+                        const SDL_MessageBoxData messageboxdata = {
+                            SDL_MESSAGEBOX_INFORMATION,
+                            NULL,
+                            "Select Device",
+                            "Multiple devices connected. Select one:",
+                            (int) vec.size + 1,
+                            buttons,
+                            NULL
+                        };
+
+                        int buttonid;
+                        if (SDL_ShowMessageBox(&messageboxdata, &buttonid) == 0) {
+                            if (buttonid >= 0 && (size_t) buttonid < vec.size) {
+                                options->serial = strdup(vec.data[buttonid].serial);
+                            }
+                        }
+
+                        for (size_t i = 0; i < vec.size; ++i) {
+                            free(button_texts[i]);
+                        }
+                    }
+                    free(buttons);
+                    free(button_texts);
+
+                    // Do not quit video subsystem here, as it might be used later
+                    // But if options->window is false, we might want to?
+                    // scrcpy() initializes video later if needed.
+                    // For safety, let's keep it initialized, SDL handles multiple inits fine.
+                } else {
+                     LOGW("Could not initialize SDL video for device selection");
+                }
+            }
+            sc_adb_devices_destroy(&vec);
+        }
+    }
 
     enum scrcpy_exit_code ret = SCRCPY_EXIT_FAILURE;
 

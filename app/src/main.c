@@ -151,3 +151,13 @@ main(int argc, char *argv[]) {
     return ret;
 #endif
 }
+
+#ifdef _WIN32
+int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine, int nCmdShow) {
+    (void) hInstance;
+    (void) hPrevInstance;
+    (void) lpCmdLine;
+    (void) nCmdShow;
+    return main(0, NULL);
+}
+#endif
